@@ -19,7 +19,8 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Skyllabus learning platform.">
-  <meta name="theme-color" content="#003A6B">
+  <meta name="theme-color" content="#0A031C">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -33,6 +34,117 @@
 
   <title>skyllabus</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: #0a031c;
+    }
+    body.skyllabus-ready { background: #f7fafc; }
+    #skyllabus-loading {
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
+      box-sizing: border-box;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      overflow: hidden;
+      background:
+        radial-gradient(circle 110vmin at 50% 41.5%,
+          #1b0b43 0%, rgba(27, 11, 67, .4) 48%, rgba(27, 11, 67, 0) 100%),
+        linear-gradient(to bottom, #100629 0%, #170936 43%,
+          #12072c 72%, #0a031c 100%);
+      color: #fff;
+      font-family: Arial, Helvetica, sans-serif;
+      transition: opacity .22s ease;
+    }
+    #skyllabus-loading.finished {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .skyllabus-loader-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .skyllabus-loader-emblem {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 84px;
+      height: 84px;
+    }
+    .skyllabus-loader-orbit {
+      position: absolute;
+      inset: 0;
+      width: 84px;
+      height: 84px;
+      overflow: visible;
+    }
+    .skyllabus-loader-orbit circle { fill: none; }
+    .skyllabus-loader-track {
+      stroke: rgba(167, 139, 250, .2);
+      stroke-width: 1.6;
+    }
+    .skyllabus-loader-arc {
+      stroke: #caf93c;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-dasharray: 77.6 173.73;
+      transform-origin: 42px 42px;
+      animation: skyllabus-spin 1.4s linear infinite;
+    }
+    .skyllabus-loader-mark {
+      display: grid;
+      place-items: center;
+      width: 54px;
+      height: 54px;
+      border-radius: 16px;
+      background: #caf93c;
+      color: #12082e;
+      box-shadow: 0 2px 17px rgba(202, 249, 60, .12);
+    }
+    .skyllabus-loader-mark svg { width: 26px; height: 26px; }
+    .skyllabus-loader-wordmark {
+      margin-top: 20px;
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -.78px;
+      line-height: 1;
+      white-space: nowrap;
+    }
+    .skyllabus-loader-wordmark span { color: #caf93c; }
+    .skyllabus-loader-bar {
+      margin-top: 18px;
+      width: 148px;
+      height: 3px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: #322356;
+    }
+    .skyllabus-loader-fill {
+      width: 18%;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, #9f7aea, #caf93c);
+      animation: skyllabus-progress 2.6s cubic-bezier(.215, .61, .355, 1) forwards;
+    }
+    @keyframes skyllabus-spin {
+      from { transform: rotate(32deg); }
+      to { transform: rotate(392deg); }
+    }
+    @keyframes skyllabus-progress {
+      from { width: 18%; }
+      to { width: 82%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #skyllabus-loading { transition: none; }
+      .skyllabus-loader-arc { animation: none; transform: rotate(32deg); }
+      .skyllabus-loader-fill { animation: none; width: 48%; }
+    }
+  </style>
 </head>
 <body>
   <!--
@@ -44,35 +156,50 @@
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
   <div id="skyllabus-loading" role="status" aria-live="polite" aria-label="Loading Skyllabus">
-    <div class="skyllabus-loader-mark">
-  <img
-    src="icons/Icon-512.png"
-    alt="Skyllabus logo"
-    width="64"
-    height="64"
-  />
-</div>
-    <div class="skyllabus-loader-ring" aria-hidden="true"></div>
-    <div class="skyllabus-loader-text">Loading Skyllabus…</div>
+    <div class="skyllabus-loader-stage" aria-hidden="true">
+      <div class="skyllabus-loader-emblem">
+        <svg class="skyllabus-loader-orbit" viewBox="0 0 84 84">
+          <circle class="skyllabus-loader-track" cx="42" cy="42" r="40"/>
+          <circle class="skyllabus-loader-arc" cx="42" cy="42" r="40"/>
+        </svg>
+        <div class="skyllabus-loader-mark">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M7 17L17 7"/>
+            <path d="M8 7h9v9"/>
+          </svg>
+        </div>
+      </div>
+      <div class="skyllabus-loader-wordmark">skyllabus<span>.</span></div>
+      <div class="skyllabus-loader-bar">
+        <div class="skyllabus-loader-fill"></div>
+      </div>
+    </div>
   </div>
-  <style>
-    html,body { margin:0; width:100%; height:100%; background:#f7fafc; }
-    #skyllabus-loading { position:fixed; inset:0; z-index:99999; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px; background:#f7fafc; color:#003a6b; font-family:Arial,Helvetica,sans-serif; transition:opacity .22s ease; }
-    #skyllabus-loading.finished { opacity:0; pointer-events:none; }
-    .skyllabus-loader-mark { display:grid; place-items:center; width:64px; height:64px; border-radius:18px; background:#003a6b; color:white; font-weight:800; font-size:38px; }
-    .skyllabus-loader-ring { width:30px; height:30px; border:3px solid #d7e7f2; border-top-color:#1b5886; border-radius:50%; animation:skyllabus-spin .75s linear infinite; }
-    .skyllabus-loader-text { font-size:14px; font-weight:600; letter-spacing:.2px; }
-    @keyframes skyllabus-spin { to { transform:rotate(360deg); } }
-    @media (prefers-reduced-motion:reduce) { .skyllabus-loader-ring { animation-duration:2s; } }
-  </style>
   <script>
-    // Flutter fires this event when its first frame has actually rendered.
-    window.addEventListener('flutter-first-frame', function () {
+    (function () {
       var loader = document.getElementById('skyllabus-loading');
-      if (!loader) return;
-      loader.classList.add('finished');
-      window.setTimeout(function () { loader.remove(); }, 250);
-    }, { once:true });
+
+      function finishLoading() {
+        if (!loader || loader.classList.contains('finished')) return;
+        loader.classList.add('finished');
+        document.body.classList.add('skyllabus-ready');
+        document.documentElement.style.backgroundColor = '#f7fafc';
+        var theme = document.querySelector('meta[name="theme-color"]');
+        if (theme) theme.content = '#003A6B';
+        window.setTimeout(function () { loader.remove(); }, 250);
+      }
+
+      // The current Flutter app claims the HTML loader in initState and
+      // signals readiness after its first usable screen has rendered.
+      // Older builds retain the normal Flutter first-frame fallback.
+      window.addEventListener('skyllabus-startup-ready', finishLoading, { once: true });
+      window.addEventListener('flutter-first-frame', function () {
+        if (loader && loader.getAttribute('data-flutter-managed') !== 'true') {
+          finishLoading();
+        }
+      }, { once: true });
+    })();
   </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
