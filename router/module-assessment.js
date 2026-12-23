@@ -5,6 +5,7 @@ const jwt = require("jsonwebtoken");
 const Product = require("../models/Product");
 const ModuleAssessment = require("../models/ModuleAssessment");
 const Enrollment = require("../models/Enrollment");
+const { ASSESSMENT_PASS_PERCENTAGE, syncProductEnrollments } = require("../models/courseProgress");
 const User = require("../models/User");
 const { sendApiError } = require("../utils/api-error");
 
@@ -561,7 +562,6 @@ router.get("/", async (req, res) => {
         product:
           product._id,
 
-        isPublished: true,
       }).lean();
 
     const assessmentByModule =
@@ -597,11 +597,11 @@ router.get("/", async (req, res) => {
         const assessment =
           assessmentByModule.get(
             String(module._id)
-          );
+          ) || module.assessment;
 
         // Only return modules
         // containing assessment
-        if (!assessment) {
+        if (!assessment || assessment.isPublished === false) {
           return null;
         }
 
@@ -636,7 +636,7 @@ router.get("/", async (req, res) => {
               assessment.description,
 
             passingPercentage:
-              assessment.passingPercentage,
+              ASSESSMENT_PASS_PERCENTAGE,
 
             questions:
               assessment.questions,
@@ -725,26 +725,7 @@ router.post(
       // -----------------------------------------
       // Passing percentage
       // -----------------------------------------
-      let passingPercentage =
-        Number(
-          input.passingPercentage ??
-          input.passingScore ??
-          50
-        );
-
-      if (
-        !Number.isFinite(
-          passingPercentage
-        ) ||
-        passingPercentage < 0 ||
-        passingPercentage > 100
-      ) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "passingPercentage must be between 0 and 100",
-        });
-      }
+      const passingPercentage = ASSESSMENT_PASS_PERCENTAGE;
 
       // -----------------------------------------
       // Save assessment
@@ -799,6 +780,9 @@ router.post(
           );
 
       // -----------------------------------------
+      // Recalculate enrollment completion against the current required content.
+      await syncProductEnrollments(product);
+
       // Response
       // -----------------------------------------
       return res
@@ -877,6 +861,9 @@ router.delete(
             "Assessment not found",
         });
       }
+
+      const product = await Product.findById(assessment.product);
+      if (product) await syncProductEnrollments(product);
 
       return res.json({
         success: true,

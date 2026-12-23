@@ -16,7 +16,7 @@ const moduleAssessmentSchema = new mongoose.Schema({
   moduleTitle: { type: String, required: true, trim: true },
   title: { type: String, required: true, trim: true },
   description: { type: String, trim: true, default: "" },
-  passingPercentage: { type: Number, min: 0, max: 100, default: 50 },
+  passingPercentage: { type: Number, min: 0, max: 100, default: 30 },
   questions: { type: [questionSchema], default: [] },
   isPublished: { type: Boolean, default: true, index: true },
 }, { timestamps: true });

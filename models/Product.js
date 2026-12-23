@@ -31,7 +31,7 @@ const assessmentQuestionSchema = new mongoose.Schema({
 
 const assessmentSchema = new mongoose.Schema({
   title: { type: String, trim: true, default: "Assessment" },
-  passingPercentage: { type: Number, min: 0, max: 100, default: 50 },
+  passingPercentage: { type: Number, min: 0, max: 100, default: 30 },
   questions: { type: [assessmentQuestionSchema], default: [] },
   isPublished: { type: Boolean, default: true },
 }, { timestamps: true });

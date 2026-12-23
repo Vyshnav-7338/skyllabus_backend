@@ -3,6 +3,7 @@ const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const Product = require("../models/Product");
 const Enrollment = require("../models/Enrollment");
+const { syncUserEnrollments } = require("../models/courseProgress");
 const VideoProgress = require("../models/VideoProgress");
 const Reward = require("../models/Reward");
 const WalletTransaction = require("../models/WalletTransaction");
@@ -77,9 +78,11 @@ router.get("/progress", requireAuth, async (req, res) => {
 router.get("/dashboard", requireAuth, async (req, res) => {
   try {
     const now = new Date();
+    const enrollments = await Enrollment.find({ user: req.user._id, status: { $ne: "cancelled" } });
+    await syncUserEnrollments(req.user._id, enrollments);
     const [enrolledCourses, completedCourses, videosCompleted, rewards, featuredProducts, activeGiveaway] = await Promise.all([
       Enrollment.countDocuments({ user: req.user._id, status: { $ne: "cancelled" } }),
-      Enrollment.countDocuments({ user: req.user._id, completed: true }),
+      Enrollment.countDocuments({ user: req.user._id, completed: true, status: { $ne: "cancelled" } }),
       VideoProgress.countDocuments({ user: req.user._id, completed: true }),
       Reward.countDocuments({ user: req.user._id }),
       Product.find({ isPublished: true, isFeatured: true }).select("-modules").populate("category").sort({ createdAt: -1 }).limit(10),

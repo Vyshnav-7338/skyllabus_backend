@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const Product = require("../models/Product");
 const Enrollment = require("../models/Enrollment");
+const { syncUserEnrollments } = require("../models/courseProgress");
 const Wallet = require("../models/Wallet");
 const WalletTransaction = require("../models/WalletTransaction");
 const { toMinorUnits, fromMinorUnits } = require("../utils/money");
@@ -120,6 +121,7 @@ router.get("/my", requireAuth, async (req, res) => {
     const enrollments = await Enrollment.find({ user: req.user._id })
       .populate({ path: "product", populate: { path: "category" } })
       .sort({ lastAccessedAt: -1, enrolledAt: -1 });
+    await syncUserEnrollments(req.user._id, enrollments);
     return res.json({ success: true, data: enrollments });
   } catch (error) {
     console.error(error);
@@ -131,6 +133,7 @@ router.get("/check/:productId", requireAuth, async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.productId)) return res.status(400).json({ success: false, message: "Invalid product ID" });
     const enrollment = await Enrollment.findOne({ user: req.user._id, product: req.params.productId });
+    if (enrollment) await syncUserEnrollments(req.user._id, [enrollment]);
     return res.json({ success: true, data: { enrolled: Boolean(enrollment), enrollment } });
   } catch (error) {
     console.error(error);
@@ -143,6 +146,7 @@ router.get("/:productId/progress", requireAuth, async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.productId)) return res.status(400).json({ success: false, message: "Invalid product ID" });
     const enrollment = await Enrollment.findOne({ user: req.user._id, product: req.params.productId });
     if (!enrollment) return res.status(404).json({ success: false, message: "Enrollment not found" });
+    await syncUserEnrollments(req.user._id, [enrollment]);
     return res.json({ success: true, data: enrollment });
   } catch (error) {
     console.error(error);
@@ -157,12 +161,9 @@ router.put("/:productId/progress", requireAuth, async (req, res) => {
     if (!Number.isFinite(progress) || progress < 0 || progress > 100) return res.status(400).json({ success: false, message: "Progress must be between 0 and 100" });
     const enrollment = await Enrollment.findOne({ user: req.user._id, product: req.params.productId });
     if (!enrollment) return res.status(404).json({ success: false, message: "Enrollment not found" });
-    enrollment.progress = Math.round(progress);
-    enrollment.lastAccessedAt = new Date();
-    enrollment.completed = progress >= 100;
-    enrollment.status = enrollment.completed ? "completed" : "active";
-    enrollment.completedAt = enrollment.completed ? enrollment.completedAt || new Date() : null;
-    await enrollment.save();
+    if (enrollment.status === "cancelled") return res.status(403).json({ success: false, message: "Enrollment cancelled" });
+    // Legacy endpoint remains compatible but cannot override watched-video progress.
+    await syncUserEnrollments(req.user._id, [enrollment]);
     return res.json({ success: true, message: "Course progress updated", data: enrollment });
   } catch (error) {
     console.error(error);

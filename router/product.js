@@ -6,6 +6,7 @@ const Category = require("../models/Category");
 const VideoProgress = require("../models/VideoProgress");
 const User = require("../models/User");
 const Enrollment = require("../models/Enrollment");
+const { ASSESSMENT_PASS_PERCENTAGE, syncProductEnrollments } = require("../models/courseProgress");
 const futils = require("../utils/fileutils");
 const { productUpload } = require("../utils/media-upload");
 const { collectProductMedia, mediaKey, removeIfUnreferenced } = require("../utils/media-references");
@@ -180,7 +181,7 @@ async function buildModules(product, rawModules, files, createdMedia) {
       assessment = {
         ...(oldAssessment?._id ? { _id: oldAssessment._id } : {}),
         title: String(a.title || oldAssessment?.title || `${title} Assessment`).trim(),
-        passingPercentage: Number(a.passingPercentage ?? oldAssessment?.passingPercentage ?? 50),
+        passingPercentage: ASSESSMENT_PASS_PERCENTAGE,
         questions,
         isPublished: toBoolean(a.isPublished, oldAssessment?.isPublished !== false),
       };
@@ -270,26 +271,8 @@ function allVideoIds(product) {
   return product.courseVideo?._id ? [product.courseVideo._id.toString()] : [];
 }
 
-function publishedVideos(product) {
-  return product.courseVideo?.isPublished ? [product.courseVideo] : [];
-}
-
 async function refreshEnrollmentProgress(product) {
-  const requiredIds = publishedVideos(product).map((video) => video._id.toString());
-  const enrollments = await Enrollment.find({ product: product._id, status: { $ne: "cancelled" } });
-  await Promise.all(enrollments.map(async (enrollment) => {
-    const completed = requiredIds.length ? await VideoProgress.countDocuments({
-      user: enrollment.user,
-      product: product._id,
-      videoId: { $in: requiredIds },
-      completed: true,
-    }) : 0;
-    enrollment.progress = requiredIds.length ? Math.round((completed / requiredIds.length) * 100) : 0;
-    enrollment.completed = requiredIds.length > 0 && enrollment.progress >= 100;
-    enrollment.status = enrollment.completed ? "completed" : "active";
-    enrollment.completedAt = enrollment.completed ? enrollment.completedAt || new Date() : null;
-    await enrollment.save();
-  }));
+  await syncProductEnrollments(product);
 }
 
 function sortedProduct(product, canAccess = false, admin = false) {
@@ -299,6 +282,7 @@ function sortedProduct(product, canAccess = false, admin = false) {
     module.chapters = (module.chapters || []).sort((a, b) => a.order - b.order).map((chapter) => {
       return chapter;
     });
+    if (module.assessment) module.assessment.passingPercentage = ASSESSMENT_PASS_PERCENTAGE;
     if (!admin && module.assessment?.questions) {
       module.assessment.questions = module.assessment.questions.map(({ correctAnswerIndex, ...question }) => question);
     }

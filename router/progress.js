@@ -5,6 +5,9 @@ const User = require("../models/User");
 const Product = require("../models/Product");
 const VideoProgress = require("../models/VideoProgress");
 const Enrollment = require("../models/Enrollment");
+const ModuleAssessment = require("../models/ModuleAssessment");
+const AssessmentProgress = require("../models/AssessmentProgress");
+const { requiredAssessments, gradeAssessment, syncCourseProgress } = require("../models/courseProgress");
 const { sendApiError } = require("../utils/api-error");
 
 const router = express.Router();
@@ -24,57 +27,44 @@ async function requireAuth(req, res, next) {
   }
 }
 
-function publishedVideoEntries(product) {
-  return product?.courseVideo?.isPublished
-    ? [{ module: null, chapter: null, video: product.courseVideo }]
-    : [];
-}
-
-async function updateCourseProgress(userId, product) {
-  const entries = publishedVideoEntries(product);
-  const progresses = await VideoProgress.find({ user: userId, product: product._id });
-  const completedIds = new Set(progresses.filter((item) => item.completed).map((item) => item.videoId.toString()));
-  const completeCount = entries.filter(({ video }) => completedIds.has(video._id.toString())).length;
-  const progress = entries.length === 0 ? 0 : Math.round((completeCount / entries.length) * 100);
-  const enrollment = await Enrollment.findOne({ user: userId, product: product._id });
-  if (enrollment) {
-    enrollment.progress = progress;
-    enrollment.lastAccessedAt = new Date();
-    enrollment.completed = entries.length > 0 && progress >= 100;
-    enrollment.status = enrollment.completed ? "completed" : "active";
-    enrollment.completedAt = enrollment.completed ? enrollment.completedAt || new Date() : null;
-    await enrollment.save();
-  }
-  return { progress, completed: Boolean(enrollment?.completed), totalVideos: entries.length, completedVideos: completeCount };
-}
-
 async function saveProgress(req, res, product, nested) {
   const enrollment = await Enrollment.findOne({ user: req.user._id, product: product._id, status: { $ne: "cancelled" } });
   if (!enrollment) return res.status(403).json({ success: false, message: "Enroll in this course to save progress" });
-  const currentTime = Math.max(0, Number(req.body.currentTime || 0));
-  const duration = Math.max(0, Number(req.body.duration || 0));
-  if (!Number.isFinite(currentTime) || !Number.isFinite(duration)) return res.status(400).json({ success: false, message: "Valid currentTime and duration are required" });
-  const progressPercentage = duration > 0 ? Math.min(100, Number(((currentTime / duration) * 100).toFixed(2))) : 0;
-  const completed = duration > 0 && (progressPercentage >= 95 || duration - currentTime <= 10);
-  const progress = await VideoProgress.findOneAndUpdate(
-    { user: req.user._id, product: product._id, videoId: nested.video._id },
-    {
-      user: req.user._id,
-      product: product._id,
+  const currentTime = Number(req.body.currentTime);
+  const duration = Number(req.body.duration);
+  if (!Number.isFinite(currentTime) || !Number.isFinite(duration) || currentTime < 0 || duration <= 0) {
+    return res.status(400).json({ success: false, message: "Valid currentTime and duration are required" });
+  }
+  const position = Math.min(currentTime, duration);
+  const completed = position >= duration;
+  const progressPercentage = completed ? 100 : Math.min(99.99, Number((position / duration * 100).toFixed(2)));
+  const now = new Date();
+  const filter = { user: req.user._id, product: product._id, videoId: nested.video._id };
+  const update = {
+    $set: {
       moduleId: nested.module?._id || null,
       chapterId: nested.chapter?._id || null,
-      videoId: nested.video._id,
-      currentTime: Math.min(currentTime, duration || currentTime),
+      currentTime: position,
       duration,
-      progressPercentage,
       started: true,
-      completed,
-      completedAt: completed ? new Date() : null,
-      lastWatchedAt: new Date(),
+      lastWatchedAt: now,
     },
-    { returnDocument: "after", upsert: true, runValidators: true },
-  );
-  const course = await updateCourseProgress(req.user._id, product);
+    $max: { progressPercentage, completed },
+  };
+  let progress;
+  try {
+    progress = await VideoProgress.findOneAndUpdate(filter, update, {
+      returnDocument: "after", upsert: true, runValidators: true, setDefaultsOnInsert: false,
+    });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    progress = await VideoProgress.findOneAndUpdate(filter, update, { returnDocument: "after", runValidators: true });
+  }
+  if (progress.completed && !progress.completedAt) {
+    await VideoProgress.updateOne({ ...filter, completedAt: null }, { $set: { completedAt: now } });
+    progress = await VideoProgress.findOne(filter);
+  }
+  const { course } = await syncCourseProgress(enrollment, product, true);
   return res.json({ success: true, message: "Video progress saved", data: { progress, course } });
 }
 
@@ -88,27 +78,76 @@ router.put("/product/:productId/course-video/:videoId", requireAuth, async (req,
     if (!product.courseVideo?.isPublished || product.courseVideo._id.toString() !== req.params.videoId) {
       return res.status(404).json({ success: false, message: "Course video not found" });
     }
-    return saveProgress(req, res, product, { module: null, chapter: null, video: product.courseVideo });
+    return await saveProgress(req, res, product, { module: null, chapter: null, video: product.courseVideo });
   } catch (error) {
     return sendApiError(res, error, { fallbackMessage: "Unable to save course video progress" });
+  }
+});
+
+// Grade answers against the stored assessment, not a client-supplied score.
+router.post("/product/:productId/assessment/:assessmentId/submit", requireAuth, async (req, res) => {
+  try {
+    const { productId, assessmentId } = req.params;
+    if (![productId, assessmentId].every((id) => mongoose.isValidObjectId(id))) {
+      return res.status(400).json({ success: false, message: "Invalid product or assessment ID" });
+    }
+    const [product, enrollment, separate] = await Promise.all([
+      Product.findById(productId),
+      Enrollment.findOne({ user: req.user._id, product: productId, status: { $ne: "cancelled" } }),
+      ModuleAssessment.find({ product: productId }),
+    ]);
+    if (!product) return res.status(404).json({ success: false, message: "Product not found" });
+    if (!enrollment) return res.status(403).json({ success: false, message: "Enroll in this course to submit assessments" });
+    const required = requiredAssessments(product, separate).find(({ assessment }) => String(assessment._id) === assessmentId);
+    if (!required) return res.status(404).json({ success: false, message: "Published assessment not found in this course" });
+    const result = gradeAssessment(required.assessment, req.body.answers);
+    const filter = { user: req.user._id, product: product._id, assessmentId: required.assessment._id };
+    const now = new Date();
+    const update = {
+      $set: { moduleId: required.module._id, lastAttemptAt: now },
+      $max: { score: result.score, passed: result.passed },
+    };
+    let record;
+    try {
+      record = await AssessmentProgress.findOneAndUpdate(filter, update, {
+        returnDocument: "after", upsert: true, runValidators: true, setDefaultsOnInsert: false,
+      });
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      record = await AssessmentProgress.findOneAndUpdate(filter, update, { returnDocument: "after", runValidators: true });
+    }
+    if (record.passed && !record.passedAt) {
+      await AssessmentProgress.updateOne({ ...filter, passedAt: null }, { $set: { passedAt: now } });
+      record = await AssessmentProgress.findOne(filter);
+    }
+    const { course } = await syncCourseProgress(enrollment, product, true);
+    return res.json({ success: true, message: "Assessment submitted", data: { result, assessmentProgress: record, course } });
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ success: false, message: error.message });
+    return sendApiError(res, error, { fallbackMessage: "Unable to submit assessment" });
   }
 });
 
 router.get("/product/:productId", requireAuth, async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.productId)) return res.status(400).json({ success: false, message: "Invalid product ID" });
-    const [enrollment, product, videos] = await Promise.all([
+    const [enrollment, product] = await Promise.all([
       Enrollment.findOne({ user: req.user._id, product: req.params.productId }),
       Product.findById(req.params.productId),
-      VideoProgress.find({ user: req.user._id, product: req.params.productId }).sort({ lastWatchedAt: -1 }),
     ]);
     if (!enrollment || !product) return res.status(404).json({ success: false, message: "Enrollment not found" });
-    const modules = (product.modules || []).map((module) => ({ moduleId: module._id, assessmentId: module.assessment?._id || null }));
+    if (enrollment.status === "cancelled") return res.status(403).json({ success: false, message: "Enrollment cancelled" });
+    const { course, assessments, videos, results } = await syncCourseProgress(enrollment, product);
+    const modules = requiredAssessments(product, assessments).map(({ module, assessment }) => ({
+      moduleId: module._id, assessmentId: assessment._id,
+      passed: course.passedAssessmentIds.includes(String(assessment._id)),
+    }));
     const courseVideo = product.courseVideo ? {
       videoId: product.courseVideo._id,
-      progress: videos.find((item) => item.videoId.toString() === product.courseVideo._id.toString()) || null,
+      progress: videos.find((item) => String(item.videoId) === String(product.courseVideo._id)) || null,
     } : null;
-    return res.json({ success: true, data: { enrollment, videos, courseVideo, modules } });
+    videos.sort((a, b) => new Date(b.lastWatchedAt) - new Date(a.lastWatchedAt));
+    return res.json({ success: true, data: { enrollment, videos, courseVideo, modules, assessmentProgress: results, course } });
   } catch (error) {
     return sendApiError(res, error, { fallbackMessage: "Unable to load video progress" });
   }
